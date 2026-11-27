@@ -15,6 +15,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+import history
 import understat
 
 BASE = "https://fantasy.premierleague.com/api"
@@ -178,6 +179,10 @@ def main() -> None:
     us_rows = us["rows"] if us else {}
     us_fx = set(us["fixtures"]) if us else set()
 
+    # ---- Past seasons, for previous meetings (optional; skipped if unreachable)
+    print("history ...")
+    past = history.fetch(int(first), boot)
+
     # ---- players.json
     pos = {et["id"]: et["singular_name_short"] for et in boot["element_types"]}
     out_players = []
@@ -210,6 +215,7 @@ def main() -> None:
         "events": [{"id": e["id"], "deadline": e["deadline_time"], "finished": e["finished"]}
                    for e in boot["events"]],
         "understat": bool(us),
+        "history": past["seasons"] if past else [],
         # Finished fixtures without Understat data (Understat down or not updated yet)
         "understat_missing": sorted(f["id"] for f in fixtures if (f["finished"] or f["finished_provisional"])
                                     and f["id"] not in us_fx),
@@ -226,6 +232,8 @@ def main() -> None:
         "situations": understat.SITUATIONS, "body": understat.BODY,
         "names": us["names"] if us else [], "shots": us["shots"] if us else [],
     })
+    if past:
+        write("history.json", past)
     write("meta.json", meta)
     print(f"done in {time.time() - t0:.1f}s: {len(out_players)} players, "
           f"{len(started_gws)} gameweeks with data, written to {OUT}")

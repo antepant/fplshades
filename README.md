@@ -13,6 +13,8 @@ A static site with six views:
 - **Results**: every game played so far, newest first: kick-off, home and away team, the score, each team's xG and the top 3 FPL points scorers. Filter by gameweek or team. Click a game for every player who played in it, with minutes, points, goals, assists, xG, xA, clean sheet, goals conceded, xGC, defensive contributions and DC hit, saves, penalties saved and missed, cards, own goals, bonus and BPS (sortable), plus both teams' shot maps.
 - **Defcons**: which teams players get defensive-contribution points against. Each row is an opponent, with the DC hits per game, the hit rate of 60+ minute appearances and the defensive contributions per 90 of the players facing it, split by position, plus the teams that face it in the next 5 gameweeks. Filter by the opponent's last 3, last 6 or all games, by where the players were (home, away or both) and by position. Click a team for each game and who reached the threshold.
 
+**Previous meetings**: hover any upcoming fixture (Next 5 chips, the Schedule, a team's next fixtures) for that team's earlier games against the same opponent at the same venue, this season and the last three, with scores and xG. In a player's panel, hovering a next fixture or a gameweek-log opponent lists the player's own games in that fixture instead: minutes, points, goals, assists, xG, xA and defensive contributions, including games for a previous club. The Results score cell does the same for the two teams.
+
 Blue means good for the team, red means bad, everywhere. All columns sort; filters are remembered in the browser.
 
 ## Run it
@@ -47,7 +49,9 @@ Shot and position data comes from [Understat](https://understat.com) (`fetch/und
 
 Understat has no official API, so this can break if they change their site. Their data is free for **non-commercial use with credit** (the site footer credits it). Matches are cached once they're a day old, and uncached requests are spaced out. If Understat can't be reached, the fetch uses the matches already in the cache, and the site notes which recent games are missing (they're filled in at the next update that reaches Understat). With nothing cached, the shot features show a message and everything else still works.
 
-Neither API is documented, so fields can change. The fetch writes five files to `site/data/`: `players.json` (each player's per-fixture FPL and Understat rows), `shots.json` (loaded the first time you open a shot map), `fixtures.json`, `teams.json` and `meta.json`. All windows and models are worked out in the browser from these.
+Past seasons (for previous meetings) come from the community archive [vaastav/Fantasy-Premier-League](https://github.com/vaastav/Fantasy-Premier-League) (`fetch/history.py`): its per-season `fixtures.csv`, `teams.csv`, `players_raw.csv` and `gws/merged_gw.csv`, the same FPL numbers saved each week. Teams and players are matched to this season's ids through FPL's permanent `code` fields. The last three finished seasons are downloaded once and kept in `fetch/cache/history/`. If the archive can't be reached, the tooltips simply leave previous meetings out.
+
+Neither API is documented, so fields can change. The fetch writes six files to `site/data/`: `players.json` (each player's per-fixture FPL and Understat rows), `shots.json` (loaded the first time you open a shot map), `history.json` (past seasons' games and player rows, loaded in the background), `fixtures.json`, `teams.json` and `meta.json`. All windows and models are worked out in the browser from these.
 
 ## How things are worked out
 

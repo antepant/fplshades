@@ -114,9 +114,13 @@ function teamRates(teamId, n, venue = "all") {
 // ---------------------------------------------------------------- tooltip
 const tip = $("#tip");
 document.addEventListener("mouseover", (e) => {
-  const el = e.target.closest("[data-tip]");
+  const el = e.target.closest("[data-tip],[data-h2h]");
   if (!el) { tip.hidden = true; return; }
-  tip.innerHTML = el.getAttribute("data-tip");
+  // An open modal dialog sits in the top layer, above everything else, so the tooltip has to move into it
+  const host = el.closest("dialog") || document.body;
+  if (tip.parentNode !== host) host.appendChild(tip);
+  // data-h2h adds previous meetings, worked out on hover so the history file can load in the background
+  tip.innerHTML = (el.getAttribute("data-tip") || "") + (el.dataset.h2h ? h2hTip(el.dataset.h2h) : "");
   tip.hidden = false;
 });
 document.addEventListener("mousemove", (e) => {
@@ -174,14 +178,83 @@ function statusFlag(p) {
   const label = ch != null ? ch + "%" : p.status === "s" ? "S" : p.status === "u" ? "U" : p.status === "n" ? "N" : "!";
   return `<span class="flag ${cls}" data-tip="${esc(p.news || "Unavailable")}">${label}</span>`;
 }
-function nextFixtures(teamId, n, from = D.startGw) {
+/** Upcoming fixture chips. With `pid`, the hover also lists that player's previous games against the opponent. */
+function nextFixtures(teamId, n, from = D.startGw, pid = 0) {
   const out = [];
   for (let gw = from; gw < from + n && gw <= 38; gw++) {
     const fs = D.byTeamGw[teamId][gw] || [];
     if (!fs.length) out.push(`<span class="chip cell blank" style="display:inline-block;padding:1px 6px" data-tip="GW${gw}: no fixture">–</span>`);
-    for (const f of fs) out.push(`<span class="chip" style="${heat(fdrT(f.fdr))}" data-tip="GW${gw}: ${esc(D.team[f.opp].name)} (${f.home ? "H" : "A"}) · FDR ${f.fdr}<br>${fmtDate(f.fx.ko)} ${fmtTime(f.fx.ko)}">${short(f.opp, f.home)}</span>`);
+    for (const f of fs) out.push(`<span class="chip" style="${heat(fdrT(f.fdr))}" data-tip="GW${gw}: ${esc(D.team[f.opp].name)} (${f.home ? "H" : "A"}) · FDR ${f.fdr}<br>${fmtDate(f.fx.ko)} ${fmtTime(f.fx.ko)}" data-h2h="${h2hSpec(teamId, f.opp, f.home, f.fx.ko, pid)}">${short(f.opp, f.home)}</span>`);
   }
   return `<span class="chips">${out.join("")}</span>`;
+}
+
+// ---------------------------------------------------------------- previous meetings (past seasons + this one)
+let histPromise = null;
+function ensureHistory() {
+  histPromise ||= fetch(`data/history.json?v=${Date.now() >> 16}`).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((h) => {
+    if (!h) { D.hist = { none: true }; return D.hist; }
+    const gf = Object.fromEntries(h.gameFields.map((k, i) => [k, i])), rf = h.rowFields;
+    const games = h.games.map((g) => ({ season: h.seasons[g[gf.s]], gw: g[gf.gw], ko: g[gf.ko], h: g[gf.h], a: g[gf.a], hs: g[gf.hs], as: g[gf.as], xh: g[gf.xh], xa: g[gf.xa] }));
+    const byPair = {};
+    for (const g of games) (byPair[g.h + "-" + g.a] ||= []).push(g);
+    const players = {};
+    for (const [pid, rows] of Object.entries(h.players)) players[pid] = rows.map((r) => { const o = Object.fromEntries(rf.map((k, i) => [k, r[i]])); o.game = games[o.gi]; return o; });
+    D.hist = { seasons: h.seasons, others: h.others, byPair, players };
+    return D.hist;
+  });
+  return histPromise;
+}
+const anyShort = (id) => (id > 0 ? D.team[id]?.short : D.hist.others[-id - 1]) || "?";
+const h2hSpec = (team, opp, home, ko, pid = 0) => [team, opp, home ? 1 : 0, ko || "", pid || 0].join("|");
+
+/** Games between `team` and `opp` at the same venue (team at home if `home`), before `ko`, newest first. */
+function meetings(team, opp, home, ko) {
+  const [h, a] = home ? [team, opp] : [opp, team];
+  const now = D.fixtures.filter((f) => f.fin && f.h === h && f.a === a && (!ko || f.ko < ko))
+    .map((f) => ({ season: D.meta.season, gw: f.gw, ko: f.ko, h, a, hs: f.hs, as: f.as, xh: f.xh, xa: f.xa, fid: f.id }));
+  return [...now, ...(D.hist.byPair[h + "-" + a] || [])].sort((x, y) => y.ko.localeCompare(x.ko));
+}
+
+/** A player's games against `opp` with their side at home (or away), before `ko`, newest first. */
+function playerMeetings(p, opp, home, ko) {
+  const fi = D.fi, out = [];
+  for (const r of p.log) {
+    const f = D.fx[r[fi.fx]];
+    if (!f || (ko && f.ko >= ko) || (home ? f.h !== p.team || f.a !== opp : f.a !== p.team || f.h !== opp)) continue;
+    out.push({ season: D.meta.season, gw: f.gw, ko: f.ko, team: p.team, gf: home ? f.hs : f.as, ga: home ? f.as : f.hs,
+      min: r[fi.min], pts: r[fi.pts], g: r[fi.g], a: r[fi.a], xg: r[fi.xg], xa: r[fi.xa], dc: r[fi.dc], dch: r[fi.dch] });
+  }
+  for (const r of D.hist.players[p.id] || []) {
+    const gm = r.game;
+    if (!!r.home !== home || (home ? gm.a : gm.h) !== opp || (ko && gm.ko >= ko)) continue;
+    out.push({ season: gm.season, gw: gm.gw, ko: gm.ko, team: home ? gm.h : gm.a, gf: home ? gm.hs : gm.as, ga: home ? gm.as : gm.hs,
+      min: r.min, pts: r.pts, g: r.g, a: r.a, xg: r.xg, xa: r.xa, dc: r.dc, dch: r.dch });
+  }
+  return out.sort((x, y) => y.ko.localeCompare(x.ko));
+}
+
+function h2hTip(spec) {
+  if (!D.hist) { ensureHistory(); return `<span class="tg">Loading previous meetings…</span>`; }
+  if (D.hist.none) return "";
+  const [team, opp, home, ko, pid] = spec.split("|").map((x, i) => (i === 3 ? x : +x));
+  const venue = `${home ? "at home to" : "away at"} ${esc(D.team[opp].short)}`;
+  const span = `since ${D.hist.seasons[0] || D.meta.season}`;
+  const res = (gf, ga) => (gf > ga ? "W" : gf < ga ? "L" : "D");
+  const p = pid ? D.players.find((x) => x.id === pid) : null;
+  if (p) {
+    const ms = playerMeetings(p, opp, !!home, ko);
+    if (!ms.length) return `<span class="tg"><b>${esc(p.name)} ${venue}</b><br>No games ${span}.</span>`;
+    const avg = sum(ms.map((m) => m.pts)) / ms.length;
+    return `<span class="tg"><b>${esc(p.name)} ${venue}</b> · avg ${f1(avg)} pts<br>${ms.map((m) =>
+      `${m.season} GW${m.gw}${m.team !== p.team ? ` (${esc(anyShort(m.team))})` : ""} ${res(m.gf, m.ga)} ${m.gf}–${m.ga} · ${m.min}′ <b>${m.pts} pts</b>${m.g ? ` · ${m.g} G` : ""}${m.a ? ` · ${m.a} A` : ""} · xG ${f2(m.xg)} xA ${f2(m.xa)}${p.pos !== "GKP" && p.pos !== "FWD" && m.dc != null ? ` · DC ${m.dc}${m.dch ? "✓" : ""}` : ""}`).join("<br>")}</span>`;
+  }
+  const ms = meetings(team, opp, !!home, ko);
+  if (!ms.length) return `<span class="tg"><b>${esc(D.team[team].short)} ${venue}</b><br>No meetings ${span}.</span>`;
+  return `<span class="tg"><b>${esc(D.team[team].short)} ${venue}</b><br>${ms.map((m) => {
+    const gf = home ? m.hs : m.as, ga = home ? m.as : m.hs, xgf = home ? m.xh : m.xa, xga = home ? m.xa : m.xh;
+    return `${m.season} GW${m.gw} ${res(gf, ga)} <b>${gf}–${ga}</b>${xgf != null ? ` · xG ${f2(xgf)}–${f2(xga)}` : ""}`;
+  }).join("<br>")}</span>`;
 }
 
 // ---------------------------------------------------------------- PLAYERS
@@ -406,7 +479,7 @@ function openPlayer(pid) {
         <div class="lg"><span><i style="background:var(--series-1)"></i>xG</span><span><i style="background:var(--series-2)"></i>xA</span></div>
         ${barChart({ gws, series: [{ label: "xG", color: "var(--series-1)", values: xg }, { label: "xA", color: "var(--series-2)", values: xa }], height: 132, tipFor })}</div>
     </div>
-    <div class="psec"><h3>Next fixtures</h3>${nextFixtures(p.team, 8)}</div>
+    <div class="psec"><h3>Next fixtures</h3>${nextFixtures(p.team, 8, D.startGw, p.id)}<div class="dim" style="font-size:12px;margin-top:4px">Hover a fixture for ${esc(p.name)}'s previous games against that team at the same venue.</div></div>
     <div class="psec" id="shotSec"><p class="dim">Loading shot map…</p></div>
     <div class="psec"><h3>Gameweek log</h3>
       <div class="tablewrap"><table class="grid">
@@ -415,7 +488,8 @@ function openPlayer(pid) {
           const f = D.fx[r[fi.fx]]; const home = f && f.h === p.team;
           const res = f && f.hs != null ? (home ? `${f.hs}–${f.as}` : `${f.as}–${f.hs}`) : "";
           const dch = r[fi.dch] ? ` <span class="dim" title="DC threshold reached">✓</span>` : "";
-          return `<tr><td class="l">${r[fi.gw]}</td><td class="l">${oppOf(r)}</td><td>${res}</td><td>${r[fi.min]}</td><td><b>${r[fi.pts]}</b></td><td>${r[fi.g]}</td><td>${f2(r[fi.xg])}</td><td>${r[fi.a]}</td><td>${f2(r[fi.xa])}</td><td>${f2(r[fi.xgc])}</td><td>${r[fi.cs]}</td><td>${r[fi.dc]}${dch}</td><td>${r[fi.bon]}</td><td>${r[fi.bps]}</td>${p.pos === "GKP" ? `<td>${r[fi.sv]}</td>` : ""}</tr>`;
+          const h2h = f && (f.h === p.team || f.a === p.team) ? ` data-h2h="${h2hSpec(p.team, home ? f.a : f.h, home, f.ko, p.id)}"` : "";
+          return `<tr><td class="l">${r[fi.gw]}</td><td class="l"${h2h}>${oppOf(r)}</td><td>${res}</td><td>${r[fi.min]}</td><td><b>${r[fi.pts]}</b></td><td>${r[fi.g]}</td><td>${f2(r[fi.xg])}</td><td>${r[fi.a]}</td><td>${f2(r[fi.xa])}</td><td>${f2(r[fi.xgc])}</td><td>${r[fi.cs]}</td><td>${r[fi.dc]}${dch}</td><td>${r[fi.bon]}</td><td>${r[fi.bps]}</td>${p.pos === "GKP" ? `<td>${r[fi.sv]}</td>` : ""}</tr>`;
         }).join("") || `<tr><td class="l dim" colspan="14">No appearances yet.</td></tr>`}</tbody>
       </table></div>
     </div>`;
@@ -737,7 +811,7 @@ function renderSchedule() {
         ${r.cells.map((cs, i) => `<td class="c sched${i === 0 ? " sep" : ""}">${cs.length ? cs.map((c) => {
           const f = c.fx, played = f.fin || f.live;
           const score = played ? (c.home ? `${f.hs}–${f.as}` : `${f.as}–${f.hs}`) : "";
-          return `<div class="fx" data-tip="<b>${esc(r.t.short)} ${c.home ? "vs" : "@"} ${esc(D.team[c.opp].name)}</b><br>${fmtDate(f.ko)} ${fmtTime(f.ko)}${played ? `<br>Score ${score}${f.xh != null ? ` · xG ${f2(c.home ? f.xh : f.xa)}–${f2(c.home ? f.xa : f.xh)}` : ""}` : ""}"><span class="opp">${short(c.opp, c.home)}</span><span class="sub">${played ? score : fmtDate(f.ko, { weekday: "short", day: "numeric" })}</span></div>`;
+          return `<div class="fx" data-tip="<b>${esc(r.t.short)} ${c.home ? "vs" : "@"} ${esc(D.team[c.opp].name)}</b><br>${fmtDate(f.ko)} ${fmtTime(f.ko)}${played ? `<br>Score ${score}${f.xh != null ? ` · xG ${f2(c.home ? f.xh : f.xa)}–${f2(c.home ? f.xa : f.xh)}` : ""}` : ""}" data-h2h="${h2hSpec(r.t.id, c.opp, c.home, f.ko)}"><span class="opp">${short(c.opp, c.home)}</span><span class="sub">${played ? score : fmtDate(f.ko, { weekday: "short", day: "numeric" })}</span></div>`;
         }).join("") : `<span class="dim">–</span>`}</td>`).join("")}
       </tr>`).join("")}</tbody>
     </table></div>
@@ -1013,7 +1087,7 @@ function renderResults() {
         <td>${f.gw}</td>
         <td>${name(f.h, f.hs > f.as)}</td>
         <td class="dim">${f2(f.xh)}</td>
-        <td class="c"><b>${f.hs ?? "–"}–${f.as ?? "–"}</b>${f.live ? ` <span class="flag warn">LIVE</span>` : ""}</td>
+        <td class="c" data-h2h="${h2hSpec(f.h, f.a, true, f.ko)}"><b>${f.hs ?? "–"}–${f.as ?? "–"}</b>${f.live ? ` <span class="flag warn">LIVE</span>` : ""}</td>
         <td class="l dim">${f2(f.xa)}</td>
         <td class="l">${name(f.a, f.as > f.hs)}</td>
         <td class="l sep">${topPerformers(f)}</td>
@@ -1107,4 +1181,5 @@ function initTheme() {
   $("#meta").textContent = `${D.meta.season} · next GW${D.startGw} · updated ${upd.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
   addEventListener("hashchange", route);
   route();
+  ensureHistory(); // past seasons for the previous-meetings tooltips, in the background
 })();
