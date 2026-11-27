@@ -35,6 +35,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # GitHub deletes caches that go unused for 7 days (e.g. over an international break). Restoring
+      # it here, on every check, keeps the saved Understat matches and finished gameweeks alive.
+      - name: Keep the fetch cache alive
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: fetch/cache
+          key: fetch-cache-keepalive
+          restore-keys: fetch-cache-
       - name: Is an update due?
         id: gate
         env:
@@ -56,7 +65,7 @@ jobs:
       actions: write
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy-retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -65,7 +74,7 @@ jobs:
 
       # Finished gameweeks (FPL) and matches (Understat) never change; keep them between runs
       - name: Restore fetch cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: fetch/cache
           key: fetch-cache-${{ github.run_id }}
@@ -74,12 +83,28 @@ jobs:
       - name: Fetch data
         run: python fetch/fetch_data.py
 
+      # Saved straight after the fetch, so a failed deploy doesn't throw the new cache away
+      - name: Save fetch cache
+        uses: actions/cache/save@v4
+        with:
+          path: fetch/cache
+          key: fetch-cache-${{ github.run_id }}
+
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+      # The deploy step sometimes can't find the artifact uploaded a moment before; one retry fixes it
       - name: Deploy to GitHub Pages
         id: deploy
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - name: Wait before retrying the deploy
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 60
+      - name: Deploy to GitHub Pages (retry)
+        id: deploy-retry
+        if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
 
       # GitHub switches off scheduled workflows after 60 days without commits. Re-enabling the

@@ -69,12 +69,12 @@ Neither API is documented, so fields can change. The fetch writes six files to `
 
 The workflow in `.github/workflows/update-site.yml` fetches the data on GitHub's servers and publishes `site/` to GitHub Pages, so your computer doesn't need to be on. The generated data (`site/data/`) and the cache (`fetch/cache/`) are not committed; the workflow builds them.
 
-**When it updates.** GitHub wakes the workflow every 30 minutes. A quick check (`fetch/should_update.py`) reads the FPL fixture list and the live site's `data/meta.json`, and only runs the full update twice per gameweek:
+**When it updates.** The workflow is scheduled every 30 minutes, but GitHub actually runs scheduled workflows on free repositories only about every 7 hours (sometimes 12). A quick check (`fetch/should_update.py`) reads the FPL fixture list and the live site's `data/meta.json`, and only runs the full update twice per gameweek:
 
-- **before the gameweek**: if the first kickoff is an evening game (17:00 UK time or later), from 4 hours before it, which is 2½ hours before the FPL deadline. Otherwise from 20:00 UK time the evening before.
+- **before the gameweek**: from 12 hours before the FPL deadline (the deadline is 90 minutes before the first kickoff). The window is that wide so a check almost always lands in it; in practice the update runs about 6–10 hours before the deadline, so very late team news may be missed. Run the workflow by hand for a last-minute refresh.
 - **after the gameweek**: once every fixture of the gameweek is finished and 4 hours have passed since the last kickoff (about 2 hours after the final whistle).
 
-Each update happens once: the check skips it if the site has been updated since it became due. Otherwise the check stops after a few seconds. GitHub's timer often runs 5–15 minutes late and can occasionally skip a run. Times are worked out in UK time, including summer time. To test the check for any moment: `python fetch/should_update.py --now 2026-10-23T15:10:00Z --updated 2026-10-20T12:00:00Z`.
+Each update happens once: the check skips it if the site has been updated since it became due. Otherwise the check stops after a few seconds. Each check also reloads the fetch cache, because GitHub deletes caches that go unused for 7 days, which would lose the saved Understat matches over an international break. If the Pages deploy fails to find the uploaded site (an occasional GitHub glitch), the workflow waits a minute and tries once more. To test the check for any moment: `python fetch/should_update.py --now 2026-12-01T11:00:00Z --updated 2026-11-30T00:00:00Z`.
 
 **One-time setup**
 
