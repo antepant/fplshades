@@ -656,8 +656,10 @@ function tickerValue(st, team, opp, home, rates) {
   return st.model === "matchup" ? oppScore * ourConc / baseThem : oppScore;
 }
 
+let tickerShown = false; // the From gameweek is kept while browsing, but starts at the coming GW on each page load
 function renderTicker() {
   const st = store.get("ticker", T_DEF);
+  if (!tickerShown) { st.start = 0; store.set("ticker", st); tickerShown = true; }
   const start = st.start && st.startFor === D.startGw ? st.start : D.startGw;
   const end = Math.min(38, start + st.horizon - 1);
   const gws = []; for (let g = start; g <= end; g++) gws.push(g);
